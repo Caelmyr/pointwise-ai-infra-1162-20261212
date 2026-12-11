@@ -7,7 +7,7 @@ from .contracts import HEADER, MAX_FILE, Ticket, checksum
 
 
 def parse(payload):
-    fields = {'ticket', 'stock', 'width', 'source', 'begin', 'end', 'previous'}
+    fields = {'ticket', 'stock', 'width', 'source', 'begin', 'end', 'previous', 'cursor'}
     if not isinstance(payload, dict) or set(payload) != fields:
         raise ValueError('invalid cut instruction fields')
     name = identifier(payload['ticket'], 'ticket')
@@ -17,7 +17,12 @@ def parse(payload):
     previous = payload['previous']
     if previous is not None:
         checksum(previous)
-    return Ticket(name, stock, width, checksum(payload['source']), span.begin, span.end, previous)
+    cursor = payload['cursor']
+    if cursor is not None:
+        if type(cursor) is not int or not span.begin <= cursor <= span.end:
+            raise ValueError('continuation cursor outside its stroke')
+    return Ticket(name, stock, width, checksum(payload['source']),
+                  span.begin, span.end, previous, cursor)
 
 
 def encode(ticket):

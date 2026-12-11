@@ -89,7 +89,7 @@ class TestMill(ShopCase):
         apply(self.store,'open',{'stock':'dry','width':9,'threshold':5})
         request = {'stock':'dry'}
         self.assertFalse(apply(self.store,'profile',request)['scanned'])
-        with self.assertRaisesRegex(ValueError,'no clear window'):
+        with self.assertRaisesRegex(ValueError,'no survey'):
             apply(self.store,'issue',{**request,'ticket':'p'})
         apply(self.store,'scan',{**request,**batch(rows=[])})
         order = apply(self.store,'issue',{**request,'ticket':'p'})

@@ -21,7 +21,8 @@ class Ticket:
     begin: int
     end: int
     previous: str | None
+    cursor: int | None = None
 
     def wire(self):
         return {'ticket': self.name, 'stock': self.stock, 'width': self.width, 'source': self.source,
-                'begin': self.begin, 'end': self.end, 'previous': self.previous}
+                'begin': self.begin, 'end': self.end, 'previous': self.previous, 'cursor': self.cursor}

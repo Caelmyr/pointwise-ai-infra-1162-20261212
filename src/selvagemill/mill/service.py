@@ -1,10 +1,10 @@
-from ..fixture.service import (Clamp, active_ticket, advance, batches, latch, ledger, position_record,
+from ..fixture.service import (Clamp, active_ticket, advance, batches, handoff, latch, ledger, position_record,
                                consumption, next_stop, portion, remaining, seat, status, verify_receipts)
 from ..order.service import ancestry, cross_check, manifest, origin_index, prepare
 from ..profile.service import bands, combined, compare, coverage, explain, fragment, profile_at, table, transitions, worst
 from ..survey.contracts import Stock, identifier
 from ..survey.service import accept, density, intake_readiness, inventory, revisions, trace, worker_report
-from ..window.service import (Span, default_span, lost_stock, obstruction, partition,
+from ..window.service import (Span, cut_plan, default_span, lost_stock, obstruction, partition,
                               head_clearance, meeting, parallel_options, placement, rail_capacity, recommendations, verify)
 from .contracts import Absent, OPERATIONS, WRITE, new_book
 from .storage import Store
@@ -30,20 +30,61 @@ def issue(book, stock, args):
         if (args.get('begin', expected['begin']),args.get('end', expected['end'])) != (expected['begin'],expected['end']):
             raise ValueError('ticket identifies a different cut window')
         return previous
+    origin = source(book, stock)
+    current = combined(origin)
+    if not current.scanned:
+        raise ValueError('strip has no survey: issue is blocked until a scan arrives')
+    if args.get('continuation') is True:
+        return issue_continuation(book, stock, args, name, origin, current)
     if book['clamp'] is not None:
         raise ValueError('stock is already mounted')
-    origin = source(book,stock)
-    current = combined(origin)
     if 'begin' in args or 'end' in args:
-        span = Span.read(args,stock.width)
+        span = Span.read(args, stock.width)
     else:
         span = default_span(current)
     if span is None:
         raise ValueError('there is no clear window')
-    verify(current,span)
-    result = prepare(name,stock,origin['key'],span)
+    verify(current, span)
+    result = prepare(name, stock, origin['key'], span)
     book['orders'][name] = result
-    book['sources'].setdefault(origin['key'],origin)
+    book['sources'].setdefault(origin['key'], origin)
+    return result
+
+
+def issue_continuation(book, stock, args, name, origin, current):
+    """Continue a mounted stroke after a legal survey revision.
+
+    The strip stays in its single clamp: the new ticket must chain from the
+    seated sheet, begin at the shoe's next cell, cover the remaining cells up
+    to the first protection cell under the current survey, and never exceed
+    the original terminal. Cut cells are never revisited.
+    """
+    if book['clamp'] is None:
+        raise ValueError('continuation requires a mounted strip')
+    clamp = Clamp.read(book['clamp'])
+    if clamp.closed:
+        raise ValueError('clamp is locked; no continuation is available')
+    seated = book['orders'][clamp.ticket]
+    cursor, terminal = clamp.next_position, clamp.terminal
+    blocked = next((x for x in range(cursor, terminal) if not current.allows(x)), None)
+    end = terminal if blocked is None else blocked
+    if end <= cursor:
+        raise ValueError('shoe next cell is protected; the strip cannot continue')
+    if 'begin' in args:
+        if args['begin'] != cursor:
+            raise ValueError('continuation must begin at the shoe next cell')
+    if 'end' in args:
+        span = Span.read(args, stock.width)
+        if span.begin != cursor or span.end > end:
+            raise ValueError('continuation range is not cuttable under the current survey')
+    else:
+        span = Span(cursor, end)
+    verify(current, span)
+    result = prepare(name, stock, origin['key'], span, previous=seated['sha256'], cursor=cursor)
+    book['orders'][name] = result
+    if seated['sha256'] not in book['superseded']:
+        book['superseded'].append(seated['sha256'])
+    book['sources'].setdefault(origin['key'], origin)
     return result
 
 
@@ -52,11 +93,17 @@ def work(book, stock, action, args):
     actual = book['actual']
     orders = book['orders']
     if action == 'seat':
-        result = seat(active, find(orders, args.get('ticket'), 'ticket'), args)
+        result = seat(active, find(orders, args.get('ticket'), 'ticket'), args, orders)
     elif action == 'feed':
         if active is None:
             raise ValueError('seat the stock before cutting')
-        result, rows = advance(active, orders[active.ticket], actual, args)
+        seated_bundle = orders[active.ticket]
+        if seated_bundle['sha256'] in book['superseded']:
+            raise ValueError('seated ticket has been superseded by a continuation')
+        # Physical safety uses the current survey: a newly discovered
+        # protection cell can never be crossed, even holding the old ticket.
+        # Receipts below still record the seated sheet's own edition.
+        result, rows = advance(active, seated_bundle, actual, args, combined(source(book, stock)))
         actual.update((str(row['position']),row) for row in rows)
         book['clamp'] = result.wire()
         return {'clamp': result.wire(), 'receipts': rows}
@@ -95,6 +142,8 @@ def observe(book, stock, action, args):
         return consumption(active,actual)
     if action == 'receipt-audit':
         return verify_receipts(actual,orders)
+    if action == 'handoff':
+        return handoff(active,actual,orders,args.get('ticket'))
     origin = source(book,stock,args.get('source'))
     if action == 'order-check':
         return cross_check(find(orders,args.get('ticket'),'ticket'),stock,origin['key'])
@@ -141,6 +190,8 @@ def observe(book, stock, action, args):
         return coverage(current)
     if action == 'windows':
         return recommendations(current,args.get('minimum',1))
+    if action == 'cut-plan':
+        return cut_plan(current)
     if action == 'obstruction':
         return obstruction(current,Span.read(args,width))
     if action == 'capacity':
@@ -163,7 +214,12 @@ def apply(store, action, args):
     def operation(book):
         stock = Stock.read(book['stock'])
         if action == 'scan':
+            if book['scans']:
+                book['sources'].setdefault(inventory(stock, book['scans'])['key'],
+                                           inventory(stock, book['scans']))
             book['scans'], result = accept(stock,book['scans'],args)
+            current = inventory(stock, book['scans'])
+            book['sources'].setdefault(current['key'], current)
             return result
         if action == 'issue':
             return issue(book,stock,args)

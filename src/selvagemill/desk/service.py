@@ -22,7 +22,7 @@ def demo():
         act('open',width=14,threshold=4)
         act('scan',worker='whole',revision=1,rows=[['nick',4,0],['thin',8,0]])
         preview = act('windows')
-        instruction = act('issue',ticket='front')
+        instruction = act('issue',ticket='front',begin=0,end=3)
         path = Path(folder)/'front.cut'
         export(instruction,path)
         file = open_file(path)
@@ -59,6 +59,10 @@ def bench(size):
 
 
 def replay(count, seed):
+    """Replay each random survey as one batch, shards, shuffled rows and
+    retransmissions; the derived margin and cuttable set must be identical
+    in every delivery shape. Any divergence is reported as a fault.
+    """
     if type(count) is not int or not 1 <= count <= 120:
         raise ValueError('replay cases outside 1..120')
     rng = Random(seed)
@@ -69,7 +73,9 @@ def replay(count, seed):
         shuffled = observations[:]
         rng.shuffle(shuffled)
         pivot = rng.randrange(1,len(shuffled))
-        batched = combined(for_rows(37,[shuffled[:pivot],shuffled[pivot:]])).values
+        # two shards with an overlapping row retransmitted by both workers
+        overlap = [shuffled[0]]
+        batched = combined(for_rows(37,[shuffled[:pivot]+overlap, shuffled[pivot:]+overlap])).values
         first = next((x for x,(old,new) in enumerate(zip(reference,batched)) if old!=new), None)
         if first is not None:
             differences.append({'case':index,'position':first,'one_worker':reference[first],'two_workers':batched[first]})

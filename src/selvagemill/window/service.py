@@ -11,7 +11,19 @@ def recommendations(margin, minimum=1):
 
 
 def default_span(margin):
-    return next(rail(margin), None)
+    """Default bench output: the longest fully cuttable run, earliest wins.
+
+    Longer generic pieces are the more useful stock item; a datum head run
+    (beginning at cell 0) is reserved for rejoining the old roll and is issued
+    explicitly via `datum_span` or an explicit range, because it only exists
+    when the survey proves cell 0 itself is cuttable.
+    """
+    spans = list(rail(margin))
+    return min(spans, key=lambda span: (-span.length, span.begin), default=None)
+
+
+def datum_span(margin):
+    return next((span for span in rail(margin) if span.datum), None)
 
 
 def obstruction(margin, span):
@@ -125,3 +137,36 @@ def placement(margin, length):
             shortest_fit = row
     return {'source':margin.source,'required':length,'first_fit':earliest,
             'least_waste':shortest_fit,'waste':shortest_fit['length']-length if shortest_fit else None}
+
+
+def cut_plan(margin):
+    """Report what the two physical uses can actually take from one strip.
+
+    * rejoin: the datum run beginning at cell 0; pieces not starting at the
+      physical datum cannot be spliced back onto the old roll.
+    * generic: the longest fully cuttable run for the stock library, which
+      accepts datum-free segments and values length.
+    Everything cuttable outside the chosen piece, and every protected cell,
+    is the material that use gives up.
+    """
+    spans = list(rail(margin))
+    datum = datum_span(margin)
+    generic = min(spans, key=lambda span: (-span.length, span.begin), default=None)
+    cuttable_cells = [i for i in range(margin.width) if margin.allows(i)]
+    protected_cells = [i for i in range(margin.width) if not margin.allows(i)]
+
+    def pack(span):
+        if span is None:
+            return None
+        inside = set(range(span.begin, span.end))
+        return {'window': span.wire(),
+                'abandoned_cuttable': sorted(set(cuttable_cells) - inside),
+                'abandoned_protected': protected_cells}
+
+    default = generic
+    return {'source': margin.source, 'scanned': margin.scanned,
+            'cuttable_cells': cuttable_cells, 'protected_cells': protected_cells,
+            'rejoin': pack(datum), 'generic': pack(generic),
+            'default': default.wire() if default else None,
+            'policy': 'longest-cuttable-run; earliest run wins ties; '
+                      'issue the datum run explicitly when rejoining the old roll'}

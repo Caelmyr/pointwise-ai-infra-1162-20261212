@@ -6,8 +6,8 @@ from .contracts import MAX_FILE, Ticket
 from .portable import decode, encode
 
 
-def prepare(name, stock, source, span, previous=None):
-    document = Ticket(name, stock.name, stock.width, source, span.begin, span.end, previous)
+def prepare(name, stock, source, span, previous=None, cursor=None):
+    document = Ticket(name, stock.name, stock.width, source, span.begin, span.end, previous, cursor)
     data = encode(document)
     return record(data)
 

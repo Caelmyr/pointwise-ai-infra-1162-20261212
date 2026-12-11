@@ -43,7 +43,13 @@ def lower_line(width, observations):
 
 
 def combined(book):
+    """Build the protection profile from the consolidated observations.
+
+    Every accepted defect contributes once regardless of how many workers
+    reported it, so batch, shard, out-of-order and replayed scans all derive
+    the exact same lower envelope: min over defects of distance^2 + penalty.
+    """
     width = book['stock']['width']
-    lines = [lower_line(width, worker['rows']) for worker in book['workers'] if worker['rows']]
-    totals = [sum(lane[x] for lane in lines) // len(lines) for x in range(width)] if lines else [None] * width
-    return Margin(book['key'], book['stock']['threshold'], tuple(totals), bool(book['workers']))
+    observations = [[name, position, penalty] for name, position, penalty in book['defects']]
+    values = lower_line(width, observations)
+    return Margin(book['key'], book['stock']['threshold'], tuple(values), bool(book['workers']))

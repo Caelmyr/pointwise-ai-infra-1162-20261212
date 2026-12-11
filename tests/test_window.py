@@ -1,8 +1,8 @@
 from unittest import TestCase
 
 from selvagemill.profile.service import combined
-from selvagemill.window.service import (Span, default_span, lost_stock, obstruction, partition,
-                                        rail_capacity, recommendations, repeatable_prefix, verify)
+from selvagemill.window.service import (Span, cut_plan, datum_span, default_span, lost_stock, obstruction,
+                                        partition, rail_capacity, recommendations, repeatable_prefix, verify)
 from support import batch, data, margin
 
 
@@ -13,13 +13,16 @@ class TestWindow(TestCase):
         self.assertEqual(options['datum']['length'],3)
         self.assertEqual(options['longest']['length'],4)
         self.assertFalse(options['longest']['datum'])
-        self.assertEqual(default_span(margin()),Span(0,3))
+        self.assertEqual(datum_span(margin()),Span(0,3))
+        self.assertEqual(default_span(margin()),Span(10,14))
 
     def test_valid_window_round_trips_and_protected_end_is_rejected(self):
         result = verify(margin(),Span.read({'begin':10,'end':14},14))
         self.assertEqual(result,Span(10,14))
-        with self.assertRaisesRegex(ValueError,'protected end'):
+        with self.assertRaisesRegex(ValueError,'protected cell'):
             verify(margin(),Span(0,4))
+        with self.assertRaisesRegex(ValueError,'protected cell'):
+            verify(margin(),Span(0,7))
         with self.assertRaisesRegex(ValueError,'outside stock'):
             Span.read({'begin':5,'end':5},14)
 
@@ -96,3 +99,17 @@ class TestWindow(TestCase):
         self.assertEqual(meeting(margin(),revised,4)['common'],[])
         with self.assertRaisesRegex(ValueError,'common window length'):
             meeting(margin(),revised,0)
+
+    def test_cut_plan_separates_datum_rejoin_from_generic_stock(self):
+        plan = cut_plan(margin())
+        self.assertEqual(plan['rejoin']['window'],Span(0,3).wire())
+        self.assertEqual(plan['generic']['window'],Span(10,14).wire())
+        self.assertEqual(plan['default'],Span(10,14).wire())
+        # the rejoin piece abandons the other two clean runs
+        self.assertEqual(plan['rejoin']['abandoned_cuttable'],[6,10,11,12,13])
+        self.assertEqual(plan['generic']['abandoned_cuttable'],[0,1,2,6])
+        self.assertEqual(plan['protected_cells'],[3,4,5,7,8,9])
+        self.assertIn('longest-cuttable-run', plan['policy'])
+        pending = cut_plan(combined(data()))
+        self.assertFalse(pending['scanned'])
+        self.assertIsNone(pending['default'])

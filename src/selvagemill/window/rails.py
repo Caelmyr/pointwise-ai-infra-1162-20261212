@@ -15,8 +15,9 @@ def rail(margin):
 
 
 def verify(margin, span):
-    if not margin.allows(span.begin) or not margin.allows(span.end - 1):
-        raise ValueError('window touches a protected end')
+    blocked = next((i for i in range(span.begin, span.end) if not margin.allows(i)), None)
+    if blocked is not None:
+        raise ValueError('window contains a protected cell')
     return span
 
 

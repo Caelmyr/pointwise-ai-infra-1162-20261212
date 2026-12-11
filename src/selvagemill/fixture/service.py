@@ -109,3 +109,32 @@ def next_stop(clamp, margin):
     blocked = next((x for x in range(current,terminal) if not margin.allows(x)),None)
     stop = terminal if blocked is None else blocked
     return {'cursor':current,'stop':stop,'workable':stop-current,'protected':blocked,'source':margin.source}
+
+
+def handoff(clamp, actual, orders, name):
+    """Check a continuation ticket against the seated predecessor and cursor.
+
+    The continuation's begin cell is the shoe position recorded at handoff;
+    it must equal the predecessor ticket's end (the cell right after its last
+    signed stroke), independent of how far the new sheet has since been fed.
+    """
+    if not isinstance(name, str) or name not in orders:
+        raise ValueError('unknown ticket')
+    document = orders[name]['order']
+    if document['previous'] is None:
+        raise ValueError('ticket is not a continuation')
+    predecessor = next((row for row in orders.values()
+                        if row['sha256'] == document['previous']), None)
+    if predecessor is None:
+        raise ValueError('predecessor cut sheet is not archived')
+    handoff_cursor = document['cursor'] if document['cursor'] is not None else predecessor['order']['begin']
+    terminal = clamp.terminal if clamp is not None else document['width']
+    return {'ticket': name, 'predecessor': predecessor['order']['ticket'],
+            'predecessor_sha256': document['previous'], 'source': document['source'],
+            'predecessor_source': predecessor['order']['source'],
+            'span': [document['begin'], document['end']],
+            'begins_at_shoe': document['begin'] == handoff_cursor,
+            'shoe': clamp.next_position if clamp is not None else None,
+            'handoff_cursor': handoff_cursor,
+            'within_terminal': document['end'] <= terminal,
+            'already_cut': sorted(p for p in range(document['begin'], document['end']) if str(p) in actual)}
