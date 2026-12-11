@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${SELVAGE_PORT:-23640}:8080"
+    volumes:
+      - mill:/shop
+volumes:
+  mill:
